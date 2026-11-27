@@ -24,3 +24,12 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Behind the sign-in and sign-up cards: our own softened doodle of gatherings (scripts/make-background.py), a seamless
+   500px square. The original Shindig camping artwork (licensed) is kept as /images/background-camping.webp; to go back
+   to it, point background-image there and set background-color to #cfdc8f, which shows through its transparency. */
+.auth-background {
+  background-color: #d4dd9f; /* matches the pattern while it loads */
+  background-image: url("/images/background-gathering.svg");
+  background-repeat: repeat;
+}

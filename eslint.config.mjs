@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // not our source: local database files and the copied map worker
+    ".pgdata/**",
+    ".uploads/**",
+    "public/maplibre-gl-worker.mjs",
   ]),
 ]);
 

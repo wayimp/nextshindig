@@ -1,0 +1,331 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  // Pooled connection used by the running app (on Vercel: your database's pooled URL)
+  url       = env("DATABASE_URL")
+  // Direct connection used only for migrations (pooled connections can't run them). Same value as DATABASE_URL if you have no pooler.
+  directUrl = env("DIRECT_URL")
+}
+
+enum GroupType {
+  GROUP
+  COLLECTION
+}
+
+enum MemberStatus {
+  OWNER
+  APPLIED
+  APPROVED
+  DENIED
+  BANNED
+  LEFT
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  alias        String?
+  gender       String?
+  avatar       String?
+  state        String?
+  activatedAt  DateTime?
+  role         Role     @default(MEMBER)
+  // New sign-ups wait for the member who invited them to approve; only ACTIVE members can sign in.
+  status       AccountStatus @default(ACTIVE)
+  // Who suspended this member (an admin or their inviter). Only they, or an admin, can reinstate them.
+  suspendedById String?
+  organization String?
+  bio          String?
+  birthYear    Int? // year only; drives the 18+ rule and age matching
+  // Things this member is not comfortable with at events (keys from lib/singles FEATURES). Private: never shown to others.
+  avoids       String   @default("[]")
+  // Also hide events where something avoided only "might" be present (on unless the member turns it off)
+  hideMaybes   Boolean  @default(true)
+  // Optional approximate home (town level only, with `state`). Private: only used to order or filter their own results.
+  city         String?
+  homeLat      Float?
+  homeLng      Float?
+  homeRadius   Int      @default(50)
+  nearMode     NearMode @default(PREFER)
+  // email preferences: transactional on by default, marketing-style digest is opt-in
+  emailReviews     Boolean   @default(true)
+  emailAdminAlerts Boolean   @default(true)
+  digestEnabled    Boolean   @default(false)
+  lastDigestAt     DateTime?
+  createdAt    DateTime @default(now())
+
+  invitedById  String?
+  invitedBy    User?    @relation("Invites", fields: [invitedById], references: [id])
+  invitees     User[]   @relation("Invites")
+
+  invites      Invite[]
+  memberships  Membership[]
+  posts        Post[]
+  events       Event[]  @relation("Owned")
+  reports      Report[]
+  savedEvents  Event[]  @relation("Saved")
+  themes       Theme[]
+  responses    SurveyResponse[]
+}
+
+model Invite {
+  id        String   @id @default(cuid())
+  name      String
+  code      String   @unique @default(cuid())
+  active    Boolean  @default(true)
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model Group {
+  id               String    @id @default(cuid())
+  type             GroupType @default(GROUP)
+  name             String
+  description      String    @default("")
+  isPublic         Boolean   @default(true)
+  approvalRequired Boolean   @default(false)
+  header           String    @default("[]") // JSON: Block[]
+  questions        String    @default("[]") // JSON: Block[] (survey / data structure)
+  createdAt        DateTime  @default(now())
+
+  memberships Membership[]
+  posts       Post[]
+  events      Event[]
+}
+
+model Membership {
+  id      String       @id @default(cuid())
+  status  MemberStatus @default(APPLIED)
+  userId  String
+  groupId String
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group   Group        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, groupId])
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  blocks    String   @default("[]") // JSON: Block[]
+  authorId  String
+  groupId   String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  responses SurveyResponse[]
+}
+
+enum Role {
+  MEMBER
+  ADMIN
+}
+
+enum AccountStatus {
+  PENDING
+  ACTIVE
+  DECLINED
+  /// Locked out and hidden by an administrator or the member who invited them; reversible
+  SUSPENDED
+}
+
+enum EventStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum EventFormat {
+  MIXER
+  GAME_NIGHT
+  OUTDOORS
+  MEAL
+  SERVICE
+  SMALL_GROUP
+  WORSHIP_SOCIAL
+  SPORTS
+  TRIP
+  OTHER
+}
+
+enum ThemeKind {
+  DENOMINATION
+  ORGANIZATION
+  TOPIC
+}
+
+model Theme {
+  id     String    @id @default(cuid())
+  slug   String    @unique
+  name   String
+  kind   ThemeKind
+  // Members can suggest new themes with an event; they stay hidden from others until an administrator approves them
+  status       ThemeStatus @default(APPROVED)
+  proposedById String?
+  events Event[]
+  users  User[]
+}
+
+enum ThemeStatus {
+  PENDING
+  APPROVED
+}
+
+model Event {
+  id          String   @id @default(cuid())
+  title       String
+  description String   @default("")
+  start       DateTime
+  end         DateTime
+  venue       String?
+  address     String?
+  city        String?
+  state       String?
+  lat         Float?
+  lng         Float?
+  timezone    String? // IANA zone of the venue, e.g. America/Chicago
+  url         String?
+  groupId     String?
+  ownerId     String
+  group       Group?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  owner       User     @relation("Owned", fields: [ownerId], references: [id], onDelete: Cascade)
+  savedBy     User[]   @relation("Saved")
+  themes      Theme[]
+  status      EventStatus @default(PENDING)
+  reviewNote  String?
+  approvedAt  DateTime?
+  format      EventFormat @default(OTHER)
+  // What the event includes (keys from lib/singles FEATURES), declared by the organizer
+  features    String      @default("[]")
+  minAge      Int         @default(18)
+  maxAge      Int         @default(35)
+  reports     Report[]
+  attachments Attachment[]
+  // Chosen stock picture (lib/event-images). Null = one that matches the event type. An approved uploaded thumbnail wins.
+  image       String?
+  createdAt   DateTime @default(now())
+  // Set for events imported from an iCal feed: "<UID>|<start>", so re-importing a feed doesn't duplicate them
+  importKey   String?
+  // Features that might be present (not provided or planned, but not prohibited either), e.g. guests may bring their own
+  maybeFeatures String  @default("[]")
+  // Whole families attend and parents are present while young singles socialize
+  familyEvent   Boolean @default(false)
+
+  @@unique([ownerId, importKey])
+  @@index([start])
+  @@index([status])
+}
+
+model SurveyResponse {
+  id       String @id @default(cuid())
+  answers  String @default("{}") // JSON
+  postId   String
+  userId   String
+  post     Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+}
+
+model EmailLog {
+  id        String   @id @default(cuid())
+  to        String
+  subject   String
+  body      String
+  kind      String // review | admin-alert | digest
+  status    String // SENT | LOGGED (no transport configured) | FAILED
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model Report {
+  id         String   @id @default(cuid())
+  reason     String // not-social | not-mixed | not-appropriate | wrong-details | other
+  note       String?
+  status     String   @default("OPEN") // OPEN | RESOLVED | DISMISSED
+  eventId    String
+  reporterId String
+  event      Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  reporter   User     @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([eventId, reporterId])
+  @@index([status])
+}
+
+/// Record of member moderation (suspend, reinstate, remove, role changes). Names are copied in rather than linked, so the
+/// record survives when someone is removed. Visible to administrators only.
+model ModerationLog {
+  id         String   @id @default(cuid())
+  action     String // SUSPEND | REINSTATE | REMOVE | MAKE_ADMIN | REMOVE_ADMIN
+  actorId    String?
+  actorName  String
+  targetId   String?
+  targetName String
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+/// Attempt counters for throttling logins and sign-ups. Kept in the database because serverless instances share no memory.
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+}
+
+/// One optional photo or PDF per event. Kept apart from Event so ordinary queries never load the file contents.
+/// Hidden from other members until an administrator approves it.
+model Attachment {
+  id         String           @id @default(cuid())
+  eventId    String
+  // FILE is the optional photo or document; THUMBNAIL is the organizer's own small picture
+  kind       AttachmentKind   @default(FILE)
+  event      Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  filename   String
+  mime       String
+  size       Int
+  // Where the contents are in file storage (lib/storage). Cleared when a file is rejected.
+  // A database trigger queues the old file for deletion whenever this changes or the row is deleted.
+  storageKey String?          @unique
+  status     AttachmentStatus @default(PENDING)
+  reviewNote String?
+  createdAt  DateTime         @default(now())
+
+  @@unique([eventId, kind])
+  @@index([status])
+}
+
+enum AttachmentKind {
+  FILE
+  THUMBNAIL
+}
+
+enum AttachmentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Stored files waiting to be deleted. Filled by the trigger on Attachment, and by uploads not yet attached to an event.
+model FileDeletion {
+  key       String   @id
+  notBefore DateTime @default(now())
+  attempts  Int      @default(0)
+
+  @@index([notBefore])
+}
+
+enum NearMode {
+  PREFER
+  FILTER
+  OFF
+}
